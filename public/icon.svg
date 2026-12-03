@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#090D16"/>
+  <circle cx="256" cy="256" r="190" stroke="#1E293B" stroke-width="14"/>
+  <circle cx="256" cy="256" r="154" stroke="#F59E0B" stroke-width="10" stroke-dasharray="180 32 90 32"/>
+  <circle cx="256" cy="204" r="56" fill="url(#ballGrad)"/>
+  <circle cx="238" cy="186" r="16" fill="#FFFFFF" fill-opacity="0.75"/>
+  <path d="M138 332 L228 378" stroke="#F59E0B" stroke-width="26" stroke-linecap="round"/>
+  <path d="M374 332 L284 378" stroke="#F59E0B" stroke-width="26" stroke-linecap="round"/>
+  <circle cx="138" cy="332" r="14" fill="#E2E8F0"/>
+  <circle cx="374" cy="332" r="14" fill="#E2E8F0"/>
+  <defs>
+    <radialGradient id="ballGrad" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(236 184) rotate(45) scale(86)">
+      <stop stop-color="#F8FAFC"/>
+      <stop offset="0.55" stop-color="#94A3B8"/>
+      <stop offset="1" stop-color="#334155"/>
+    </radialGradient>
+  </defs>
+</svg>
