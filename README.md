@@ -1,4 +1,4 @@
-#Orbital Vanguard Pinball
+# Orbital Vanguard Pinball
 
 A Google Studio AI Generated Progressive Web App
 
