@@ -80,7 +80,7 @@ export interface Flipper {
 
 export interface Target {
   id: string;
-  bank: 'dropLeft' | 'shieldRight';
+  bank: 'dropLeft' | 'shieldRight' | 'fuelTop';
   x1: number;
   y1: number;
   x2: number;
@@ -101,6 +101,27 @@ export interface RolloverLane {
   radius: number;
   lit: boolean;
   cooldown: number;
+}
+
+export interface StarRollover {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  radius: number;
+  lit: boolean;
+  cooldown: number;
+  hitFlash: number;
+}
+
+export interface FlasherLight {
+  x: number;
+  y: number;
+  color: string;
+  radius: number;
+  intensity: number;
+  life: number;
+  maxLife: number;
 }
 
 export interface Spinner {
@@ -170,6 +191,12 @@ export interface TableHUDState {
   plungerPull: number; // 0..1
   ballInShooter: boolean;
   activeBallsCount: number;
+  skillShotLane: number;
+  skillShotActive: boolean;
+  comboCount: number;
+  comboTimer: number;
+  fuelLevel: number;
+  overdriveTimer: number;
   lastCallout: string;
   calloutTimer: number;
   bonusSummary: {

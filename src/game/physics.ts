@@ -1,4 +1,4 @@
-import { soundEngine } from './sound';
+import { soundManager } from './sound';
 import { getRankForScore } from './storage';
 import {
   BALL_RADIUS,
@@ -12,12 +12,14 @@ import {
   createRolloverLanes,
   createSaucer,
   createSpinner,
+  createStarRollovers,
   createTableWalls,
   createTargets,
 } from './tableLayout';
 import {
   Ball,
   Bumper,
+  FlasherLight,
   Flipper,
   FloatingScore,
   GameState,
@@ -27,6 +29,7 @@ import {
   RolloverLane,
   Saucer,
   Spinner,
+  StarRollover,
   TableHUDState,
   Target,
   WallSegment,
@@ -47,11 +50,13 @@ export class PinballEngine {
   public flippers: Flipper[] = createFlippers();
   public targets: Target[] = createTargets();
   public rollovers: RolloverLane[] = createRolloverLanes();
+  public starRollovers: StarRollover[] = createStarRollovers();
   public spinner: Spinner = createSpinner();
   public saucer: Saucer = createSaucer();
 
   public particles: Particle[] = [];
   public floatingScores: FloatingScore[] = [];
+  public flashers: FlasherLight[] = [];
 
   public score: number = 0;
   public ballNumber: number = 1;
@@ -73,6 +78,13 @@ export class PinballEngine {
   public shakeX: number = 0;
   public shakeY: number = 0;
   public shakeIntensity: number = 0;
+
+  public skillShotLane: number = 1;
+  public skillShotTimer: number = 0;
+  public comboCount: number = 0;
+  public comboTimer: number = 0;
+  public fuelLevel: number = 100;
+  public overdriveTimer: number = 0;
 
   public plungerPull: number = 0;
   public plungerCharging: boolean = false;
@@ -101,10 +113,12 @@ export class PinballEngine {
     this.flippers = createFlippers();
     this.targets = createTargets();
     this.rollovers = createRolloverLanes();
+    this.starRollovers = createStarRollovers();
     this.spinner = createSpinner();
     this.saucer = createSaucer();
     this.particles = [];
     this.floatingScores = [];
+    this.flashers = [];
 
     this.score = 0;
     this.ballNumber = 1;
@@ -119,18 +133,27 @@ export class PinballEngine {
     this.kickbackLit = true;
     this.tiltWarnings = 0;
     this.isTilted = false;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.fuelLevel = 100;
+    this.overdriveTimer = 0;
+    this.skillShotLane = 1;
+    this.skillShotTimer = 0;
     this.plungerPull = 0;
     this.plungerCharging = false;
+    soundManager.stopPlungerCharge();
     this.bonusSummary = null;
     this.bonusEndTimer = 0;
     this.gameState = 'PLAYING';
 
     this.spawnBallInShooter();
-    this.triggerCallout('Ball 1 Ready — Pull Plunger', 3.2);
+    this.triggerCallout('Ball 1 Ready — Aim Skill Shot', 3.2);
   }
 
   public togglePause(): void {
     if (this.gameState === 'PLAYING') {
+      this.plungerCharging = false;
+      soundManager.stopPlungerCharge();
       this.gameState = 'PAUSED';
     } else if (this.gameState === 'PAUSED') {
       this.gameState = 'PLAYING';
@@ -156,6 +179,15 @@ export class PinballEngine {
     this.centerPostTimer = 0;
     this.isTilted = false;
     this.tiltWarnings = 0;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.fuelLevel = 100;
+    this.overdriveTimer = 0;
+    this.skillShotTimer = 0;
+    this.skillShotLane = Math.floor(Math.random() * 3);
+    this.plungerPull = 0;
+    this.plungerCharging = false;
+    soundManager.stopPlungerCharge();
   }
 
   private spawnMultiball(): void {
@@ -176,8 +208,9 @@ export class PinballEngine {
       });
     }
     this.ballSaverTimer = Math.max(this.ballSaverTimer, 12);
+    this.spawnFlasher(260, 120, '#F59E0B', 220, 0.9, 0.7);
+    this.spawnFlasher(130, 162, '#38BDF8', 180, 0.9, 0.6);
     this.triggerCallout('Multiball Engaged!', 3.2);
-    soundEngine.playFanfare();
   }
 
   public setFlipperPressed(side: 'left' | 'right', pressed: boolean): void {
@@ -192,10 +225,13 @@ export class PinballEngine {
     }
 
     if (changed) {
-      soundEngine.playFlipper(pressed);
+      soundManager.playFlipper(pressed);
       if (pressed) {
-        // Classic pinball lane-change mechanic on top rollover lanes!
+        // Classic pinball lane-change mechanic on top rollover lanes (and Skill Shot selector while waiting)
         this.shiftRolloverLights(side === 'right' ? 1 : -1);
+        if (this.balls.some((b) => b.inShooterLane) && this.skillShotTimer <= 0) {
+          this.skillShotLane = (this.skillShotLane + (side === 'right' ? 1 : 2)) % 3;
+        }
       }
     }
   }
@@ -215,8 +251,9 @@ export class PinballEngine {
 
   public startPlunger(): void {
     if (this.gameState !== 'PLAYING') return;
-    if (this.balls.some((b) => b.inShooterLane)) {
+    if (this.balls.some((b) => b.inShooterLane) && !this.plungerCharging) {
       this.plungerCharging = true;
+      soundManager.startPlungerCharge();
     }
   }
 
@@ -226,15 +263,22 @@ export class PinballEngine {
 
     const power = Math.max(0.28, this.plungerPull);
     const launchSpeed = 880 + power * 640 + (Math.random() * 28 - 14);
+    let launched = false;
 
     for (const b of this.balls) {
       if (b.inShooterLane && b.y > PLUNGER_REST_Y - 40) {
         b.vy = -launchSpeed;
         b.vx = (Math.random() - 0.5) * 12;
-        soundEngine.playLaunch(power);
+        soundManager.playLaunch(power);
+        launched = true;
         this.ballSaverTimer = 12; // 12s ball saver on fresh launch
         this.centerPostTimer = Math.max(this.centerPostTimer, 10);
+        this.skillShotTimer = 4.5;
+        this.spawnFlasher(486, 480, '#F59E0B', 110, 0.7, 0.45);
       }
+    }
+    if (!launched) {
+      soundManager.stopPlungerCharge();
     }
     this.plungerPull = 0;
   }
@@ -259,7 +303,7 @@ export class PinballEngine {
       this.isTilted = true;
       for (const f of this.flippers) f.pressed = false;
       this.triggerCallout('TILT — Flippers Locked', 3.0);
-      soundEngine.playTilt();
+      soundManager.playTilt();
       return;
     }
 
@@ -274,7 +318,7 @@ export class PinballEngine {
     }
 
     this.triggerCallout(this.tiltWarnings === 2 ? 'DANGER — Nudge Limit!' : 'Table Nudged', 1.4);
-    soundEngine.playFlipper(false);
+    soundManager.playFlipper(false);
   }
 
   public step(dt: number): void {
@@ -293,15 +337,25 @@ export class PinballEngine {
       return;
     }
 
-    // Plunger charging
+    // Plunger charging (rising sci-fi turbine charge-up)
     if (this.plungerCharging) {
       this.plungerPull = Math.min(1, this.plungerPull + clampedDt * 1.15);
+      soundManager.updatePlungerCharge(this.plungerPull);
     }
 
     // Timers
     if (this.ballSaverTimer > 0) this.ballSaverTimer = Math.max(0, this.ballSaverTimer - clampedDt);
     if (this.centerPostTimer > 0) this.centerPostTimer = Math.max(0, this.centerPostTimer - clampedDt);
     if (this.calloutTimer > 0) this.calloutTimer = Math.max(0, this.calloutTimer - clampedDt);
+    if (this.skillShotTimer > 0) this.skillShotTimer = Math.max(0, this.skillShotTimer - clampedDt);
+    if (this.overdriveTimer > 0) this.overdriveTimer = Math.max(0, this.overdriveTimer - clampedDt);
+    if (this.comboTimer > 0) {
+      this.comboTimer = Math.max(0, this.comboTimer - clampedDt);
+      if (this.comboTimer === 0) this.comboCount = 0;
+    }
+    if (!this.balls.every((b) => b.inShooterLane) && !this.isTilted) {
+      this.fuelLevel = Math.max(0, this.fuelLevel - clampedDt * 3.2);
+    }
     if (this.tiltDecayTimer > 0) {
       this.tiltDecayTimer -= clampedDt;
       if (this.tiltDecayTimer <= 0 && !this.isTilted) {
@@ -333,7 +387,7 @@ export class PinballEngine {
           ball.vx = Math.cos(angle) * speed;
           ball.vy = Math.sin(angle) * speed;
           this.saucer.cooldown = 1.0;
-          soundEngine.playSaucerKick();
+          soundManager.playSaucerKick();
           this.spawnParticles(this.saucer.x, this.saucer.y, '#3B82F6', 14);
         }
         remainingBalls.push(ball);
@@ -376,7 +430,7 @@ export class PinballEngine {
       if (ball.y > TABLE_HEIGHT - 12) {
         if (this.ballSaverTimer > 0 && !this.isTilted) {
           // Ball Saver active! Relaunch automatically
-          soundEngine.playSaucerKick();
+          soundManager.playSaucerKick();
           this.triggerCallout('Ball Saved!', 2.2);
           ball.x = 244;
           ball.y = 700;
@@ -385,7 +439,7 @@ export class PinballEngine {
           ball.trail = [];
           remainingBalls.push(ball);
         } else {
-          soundEngine.playDrain();
+          soundManager.playDrain();
         }
       } else {
         remainingBalls.push(ball);
@@ -412,6 +466,10 @@ export class PinballEngine {
     for (const r of this.rollovers) {
       if (r.cooldown > 0) r.cooldown = Math.max(0, r.cooldown - dt);
     }
+    for (const sr of this.starRollovers) {
+      if (sr.cooldown > 0) sr.cooldown = Math.max(0, sr.cooldown - dt);
+      if (sr.hitFlash > 0) sr.hitFlash = Math.max(0, sr.hitFlash - dt * 4);
+    }
     if (this.saucer.cooldown > 0) this.saucer.cooldown = Math.max(0, this.saucer.cooldown - dt);
     if (this.saucer.activeGlow > 0) this.saucer.activeGlow = Math.max(0, this.saucer.activeGlow - dt * 2);
 
@@ -422,7 +480,7 @@ export class PinballEngine {
       const newRevs = Math.floor(Math.abs(this.spinner.angle) / Math.PI);
       if (newRevs > prevRevs && !this.isTilted) {
         this.addScore(250, this.spinner.cx, this.spinner.cy - 12, '#38BDF8', false);
-        soundEngine.playSpinner();
+        soundManager.playSpinner();
       }
       this.spinner.spinVelocity *= Math.pow(0.18, dt);
     } else {
@@ -448,6 +506,12 @@ export class PinballEngine {
       p.vy *= 0.96;
       p.life -= dt;
       return p.life > 0;
+    });
+
+    // Flashers
+    this.flashers = this.flashers.filter((fl) => {
+      fl.life -= dt;
+      return fl.life > 0;
     });
 
     // Floating scores
@@ -501,12 +565,15 @@ export class PinballEngine {
 
       // 2. Posts & Center Shield Post
       for (const post of this.posts) {
-        this.collideBallWithCircle(ball, post.x, post.y, post.radius, post.restitution, 0);
+        const hitPost = this.collideBallWithCircle(ball, post.x, post.y, post.radius, post.restitution, 0);
+        if (hitPost) {
+          soundManager.playWallImpact(Math.hypot(ball.vx, ball.vy), true);
+        }
       }
       if (this.centerPostTimer > 0) {
         const hitPost = this.collideBallWithCircle(ball, 244, 796, 10, 0.85, 180);
         if (hitPost) {
-          soundEngine.playTarget(2);
+          soundManager.playTarget(2, 'standup', false);
           this.spawnParticles(244, 796, '#10B981', 6);
         }
       }
@@ -525,7 +592,7 @@ export class PinballEngine {
           bumper.hitFlash = 1;
           const pts = bumper.points * bumper.level;
           this.addScore(pts, bumper.x, bumper.y - 24, '#F59E0B');
-          soundEngine.playBumper(bumper.level);
+          soundManager.playBumper(bumper.level);
           this.spawnParticles(bumper.x, bumper.y, '#F59E0B', 10);
           this.shakeIntensity = Math.max(this.shakeIntensity, 2.5);
           if (this.mission.index === 0) {
@@ -552,27 +619,70 @@ export class PinballEngine {
         ball.vy = -820;
         ball.vx = 45;
         this.kickbackLit = false;
-        soundEngine.playSaucerKick();
+        soundManager.playSaucerKick();
         this.triggerCallout('Kickback Fired!', 2.0);
         this.addScore(1500, ball.x, ball.y, '#10B981');
         this.spawnParticles(37, 705, '#10B981', 12);
       }
 
-      // 7. Rollover Lanes
-      for (const lane of this.rollovers) {
+      // 7. Rollover Lanes + Skill Shot
+      for (let i = 0; i < this.rollovers.length; i++) {
+        const lane = this.rollovers[i];
         if (lane.cooldown <= 0 && Math.hypot(ball.x - lane.x, ball.y - lane.y) < lane.radius + ball.radius * 0.4) {
           lane.cooldown = 0.6;
           if (!this.isTilted) {
+            this.refillFuel(15);
+            const hitSkillShot = this.skillShotTimer > 0 && i === this.skillShotLane;
+            if (hitSkillShot) {
+              this.skillShotTimer = 0;
+              this.addScore(15000, lane.x, lane.y + 18, '#FDE047');
+              this.spawnFlasher(lane.x, lane.y, '#F59E0B', 190, 0.95, 0.55);
+              this.spawnParticles(lane.x, lane.y, '#FDE047', 16);
+              this.triggerCallout('SKILL SHOT! +15,000', 2.8);
+              soundManager.playSkillShot();
+            }
+
             const wasLit = lane.lit;
             lane.lit = true;
-            soundEngine.playTarget(wasLit ? 0 : 1);
+            const litCount = this.rollovers.filter((r) => r.lit).length;
+            const setCompleted = litCount === this.rollovers.length;
+            if (!hitSkillShot) {
+              soundManager.playTarget(Math.max(0, litCount - 1), 'rollover', setCompleted);
+            }
             this.addScore(wasLit ? 300 : 1000, lane.x, lane.y, '#F59E0B');
-            if (this.rollovers.every((r) => r.lit)) {
+            if (setCompleted) {
               this.multiplier = Math.min(10, this.multiplier + 1);
               for (const r of this.rollovers) r.lit = false;
               for (const b of this.bumpers) b.level = Math.min(4, b.level + 1);
+              this.spawnFlasher(244, 120, '#F59E0B', 180, 0.85, 0.5);
               this.triggerCallout(`Bonus Multiplier ${this.multiplier}X!`, 2.5);
-              soundEngine.playFanfare();
+            }
+          }
+        }
+      }
+
+      // 7b. Weapon Star Rollovers (LASER / PLASMA -> Overdrive 2X)
+      for (let srIdx = 0; srIdx < this.starRollovers.length; srIdx++) {
+        const sr = this.starRollovers[srIdx];
+        if (sr.cooldown <= 0 && Math.hypot(ball.x - sr.x, ball.y - sr.y) < sr.radius + ball.radius * 0.4) {
+          sr.cooldown = 0.7;
+          if (!this.isTilted) {
+            sr.lit = true;
+            sr.hitFlash = 1;
+            this.refillFuel(12);
+            this.addScore(1500, sr.x, sr.y - 16, '#38BDF8');
+            this.spawnFlasher(sr.x, sr.y, '#38BDF8', 110, 0.75, 0.35);
+
+            const litStars = this.starRollovers.filter((item) => item.lit).length;
+            const setCompleted = litStars === this.starRollovers.length;
+            soundManager.playTarget(litStars, 'rollover', setCompleted);
+
+            if (setCompleted) {
+              for (const item of this.starRollovers) item.lit = false;
+              this.overdriveTimer = 12;
+              this.addScore(10000, 244, 415, '#38BDF8');
+              this.spawnFlasher(244, 415, '#38BDF8', 240, 0.95, 0.65);
+              this.triggerCallout('Weapon Overdrive 2X (12s)!', 3.0);
             }
           }
         }
@@ -588,6 +698,10 @@ export class PinballEngine {
         this.spinner.cooldown = 0.18;
         const speed = Math.hypot(ball.vx, ball.vy);
         this.spinner.spinVelocity = Math.min(42, Math.max(12, speed / 22));
+        if (!this.isTilted) {
+          this.refillFuel(10);
+          this.registerComboShot('Orbit Spinner', this.spinner.cx, this.spinner.cy, '#38BDF8');
+        }
         if (this.mission.index === 3 && !this.isTilted) {
           this.advanceMission(1);
         }
@@ -605,8 +719,11 @@ export class PinballEngine {
         ball.vy = 0;
         ball.capturedTimer = 0.65;
         this.saucer.activeGlow = 1;
-        soundEngine.playSaucerCapture();
+        this.refillFuel(40);
+        this.spawnFlasher(this.saucer.x, this.saucer.y, '#3B82F6', 175, 0.95, 0.6);
+        soundManager.playSaucerCapture();
         this.addScore(5000, this.saucer.x, this.saucer.y - 20, '#38BDF8');
+        this.registerComboShot('Wormhole', this.saucer.x, this.saucer.y, '#38BDF8');
 
         if (this.mission.index === 1 || this.mission.index === 3) {
           this.advanceMission(2);
@@ -645,6 +762,7 @@ export class PinballEngine {
             a.vy -= impulse * ny;
             b.vx += impulse * nx;
             b.vy += impulse * ny;
+            soundManager.playBallCollision(Math.abs(velAlongNormal));
           }
         }
       }
@@ -691,17 +809,24 @@ export class PinballEngine {
       ball.vx -= (1 + wall.restitution) * vn * nx;
       ball.vy -= (1 + wall.restitution) * vn * ny;
 
+      let triggeredSling = false;
       if (wall.isSlingshot && wall.kickSpeed && !this.isTilted) {
         // Kick outward along face normal if hitting diagonal face
         const faceSign = wall.isSlingshot === 'left' ? (nx > 0.2 ? 1 : 0) : nx < -0.2 ? 1 : 0;
         if (faceSign > 0) {
+          triggeredSling = true;
           ball.vx = nx * wall.kickSpeed + (wall.isSlingshot === 'left' ? 75 : -75);
           ball.vy = ny * wall.kickSpeed - 120;
           wall.hitFlash = 1;
-          soundEngine.playSlingshot();
+          soundManager.playSlingshot();
           this.addScore(350, cx, cy, '#F59E0B');
           this.spawnParticles(cx, cy, '#F59E0B', 8);
         }
+      }
+
+      if (!triggeredSling && !ball.inShooterLane) {
+        const isMetal = Boolean(wall.isOneWay || wall.color === '#94A3B8' || wall.color === '#64748B');
+        soundManager.playWallImpact(Math.abs(vn), isMetal);
       }
     }
   }
@@ -790,6 +915,10 @@ export class PinballEngine {
         ball.vx += surfVx * 0.25;
         ball.vy += surfVy * 0.25;
       }
+
+      if (Math.abs(relVn) > 135) {
+        soundManager.playWallImpact(Math.abs(relVn), false);
+      }
     }
   }
 
@@ -833,44 +962,67 @@ export class PinballEngine {
 
     if (t.bank === 'dropLeft') {
       t.active = false;
-      soundEngine.playTarget(0);
+      this.refillFuel(18);
+      const drops = this.targets.filter((item) => item.bank === 'dropLeft');
+      const clearedCount = drops.filter((d) => !d.active).length;
+      const allCleared = clearedCount === drops.length;
+
+      soundManager.playTarget(Math.max(0, clearedCount - 1), 'drop', allCleared);
       this.addScore(t.points, cx, cy, '#EF4444');
+      this.registerComboShot('Drop Target', cx, cy, '#EF4444');
       this.spawnParticles(cx, cy, '#EF4444', 10);
+      this.spawnFlasher(cx, cy, '#EF4444', 95, 0.7, 0.3);
 
       if (this.mission.index === 1) {
         this.advanceMission(1);
       }
 
-      const drops = this.targets.filter((item) => item.bank === 'dropLeft');
-      if (drops.every((d) => !d.active)) {
+      if (allCleared) {
         // Bank cleared! Relight kickback & award bonus, reset drop targets after short burst
         this.kickbackLit = true;
         this.addScore(10000, cx, cy - 20, '#10B981');
+        this.spawnFlasher(cx, cy, '#10B981', 170, 0.9, 0.55);
         this.triggerCallout('Drop Bank Cleared — Kickback Lit!', 2.5);
-        soundEngine.playFanfare();
         setTimeout(() => {
           for (const d of drops) d.active = true;
+          if (this.gameState === 'PLAYING') {
+            soundManager.playDropBankReset();
+          }
         }, 1200);
       }
     } else if (t.bank === 'shieldRight') {
       const wasLit = t.lit;
       t.lit = true;
-      soundEngine.playTarget(wasLit ? 1 : 2);
+      this.refillFuel(18);
+      const shields = this.targets.filter((item) => item.bank === 'shieldRight');
+      const litCount = shields.filter((s) => s.lit).length;
+      const allShieldsLit = litCount === shields.length;
+
+      soundManager.playTarget(Math.max(0, litCount - 1), 'standup', allShieldsLit);
       this.addScore(wasLit ? 500 : t.points, cx, cy, '#3B82F6');
+      this.registerComboShot('Shield Bank', cx, cy, '#3B82F6');
       this.spawnParticles(cx, cy, '#3B82F6', 9);
+      this.spawnFlasher(cx, cy, '#3B82F6', 95, 0.7, 0.3);
 
       if (!wasLit && this.mission.index === 2) {
         this.advanceMission(1);
       }
 
-      const shields = this.targets.filter((item) => item.bank === 'shieldRight');
-      if (shields.every((s) => s.lit)) {
+      if (allShieldsLit) {
         for (const s of shields) s.lit = false;
         this.centerPostTimer = 18;
         this.addScore(8000, cx, cy - 20, '#10B981');
+        this.spawnFlasher(244, 796, '#10B981', 160, 0.9, 0.55);
         this.triggerCallout('Center Shield Active (18s)!', 2.6);
-        soundEngine.playFanfare();
       }
+    } else if (t.bank === 'fuelTop') {
+      this.refillFuel(35);
+      soundManager.playTarget(2, 'fuel', false);
+      this.addScore(t.points, cx, cy, '#10B981');
+      this.registerComboShot('Fuel Cell', cx, cy, '#10B981');
+      this.spawnParticles(cx, cy, '#10B981', 12);
+      this.spawnFlasher(cx, cy, '#10B981', 130, 0.85, 0.4);
+      this.triggerCallout('Fuel Cells Replenished!', 2.0);
     }
   }
 
@@ -880,14 +1032,17 @@ export class PinballEngine {
       const completed = this.mission.completedCount + 1;
       const bonus = 25000 * completed;
       this.score += bonus;
+      this.spawnFlasher(65, 75, '#F59E0B', 200, 1, 0.7);
+      this.spawnFlasher(455, 75, '#F59E0B', 200, 1, 0.7);
       this.triggerCallout(`Mission Complete! +${bonus.toLocaleString()}`, 3.2);
-      soundEngine.playFanfare();
 
       // Every 2nd mission triggers Multiball or Extra Ball
       if (completed % 2 === 1) {
+        soundManager.playMissionComplete();
         this.spawnMultiball();
       } else {
         this.extraBalls += 1;
+        soundManager.playExtraBall();
         this.triggerCallout('Extra Ball Awarded!', 3.2);
       }
 
@@ -943,9 +1098,46 @@ export class PinballEngine {
     }
   }
 
+  private refillFuel(amount: number): void {
+    this.fuelLevel = Math.min(100, this.fuelLevel + amount);
+  }
+
+  private registerComboShot(label: string, x: number, y: number, color: string): void {
+    this.comboCount += 1;
+    this.comboTimer = 5.5;
+    if (this.comboCount >= 2) {
+      const bonus = this.comboCount * 1000;
+      this.addScore(bonus, x, y - 22, '#FDE047');
+      this.triggerCallout(`${this.comboCount}X Combo — ${label}!`, 2.0);
+      soundManager.playCombo(this.comboCount);
+      this.spawnFlasher(x, y, color, 115, 0.65, 0.3);
+    }
+  }
+
+  private spawnFlasher(
+    x: number,
+    y: number,
+    color: string,
+    radius: number,
+    intensity: number,
+    duration: number
+  ): void {
+    this.flashers.push({
+      x,
+      y,
+      color,
+      radius,
+      intensity,
+      life: duration,
+      maxLife: duration,
+    });
+  }
+
   private addScore(basePoints: number, x: number, y: number, color: string, showPopup: boolean = true): void {
     if (this.isTilted) return;
-    const earned = basePoints * this.multiplier;
+    const overdriveFactor = this.overdriveTimer > 0 ? 2 : 1;
+    const fuelFactor = this.fuelLevel > 0 ? 1.25 : 1;
+    const earned = Math.round(basePoints * this.multiplier * overdriveFactor * fuelFactor);
     this.score += earned;
     if (showPopup) {
       this.floatingScores.push({
@@ -1000,6 +1192,12 @@ export class PinballEngine {
       plungerPull: this.plungerPull,
       ballInShooter: this.balls.some((b) => b.inShooterLane),
       activeBallsCount: this.balls.length,
+      skillShotLane: this.skillShotLane,
+      skillShotActive: this.skillShotTimer > 0,
+      comboCount: this.comboCount,
+      comboTimer: this.comboTimer,
+      fuelLevel: this.fuelLevel,
+      overdriveTimer: this.overdriveTimer,
       lastCallout: this.lastCallout,
       calloutTimer: this.calloutTimer,
       bonusSummary: this.bonusSummary,

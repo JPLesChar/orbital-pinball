@@ -50,19 +50,34 @@ export const ScoreboardPanel: React.FC<ScoreboardPanelProps> = ({
             {hud.extraBalls > 0 ? ` (+${hud.extraBalls})` : ''}
           </span>
           <span aria-hidden="true" className="text-slate-600">·</span>
-          <span className="font-mono tabular-nums text-amber-300">{hud.multiplier}X Bonus</span>
+          <span className="font-mono tabular-nums text-amber-300">
+            {hud.overdriveTimer > 0 ? `${hud.multiplier * 2}X Overdrive` : `${hud.multiplier}X Bonus`}
+          </span>
           <span aria-hidden="true" className="text-slate-600">·</span>
           <span className="font-medium text-slate-200">{hud.rank}</span>
         </div>
 
-        {hud.calloutTimer > 0 && (
-          <div className="mt-2.5 text-xs font-medium text-sky-300 truncate">
-            {hud.lastCallout}
+        {(hud.calloutTimer > 0 || hud.comboCount >= 2 || hud.overdriveTimer > 0 || hud.skillShotActive) && (
+          <div className="mt-2.5 flex items-center justify-between gap-2 text-xs font-medium">
+            <span className="text-sky-300 truncate">
+              {hud.calloutTimer > 0
+                ? hud.lastCallout
+                : hud.skillShotActive
+                  ? `Skill Shot Active: Lane ${['O', 'R', 'B'][hud.skillShotLane]}`
+                  : hud.overdriveTimer > 0
+                    ? `Weapon Overdrive: ${Math.ceil(hud.overdriveTimer)}s`
+                    : ''}
+            </span>
+            {hud.comboCount >= 2 && (
+              <span className="font-mono tabular-nums text-amber-300 shrink-0">
+                {hud.comboCount}X Combo
+              </span>
+            )}
           </div>
         )}
       </div>
 
-      {/* Active Mission Tracker */}
+      {/* Active Mission & Fuel Tracker */}
       <div className="flex flex-col gap-2 pb-4 border-b border-slate-800/80">
         <div className="flex items-center justify-between">
           <span className="text-xs font-medium text-slate-400">Current Mission</span>
@@ -83,6 +98,23 @@ export const ScoreboardPanel: React.FC<ScoreboardPanelProps> = ({
           <div
             className="h-full bg-amber-500 transition-[width] duration-200"
             style={{ width: `${missionPct}%` }}
+          />
+        </div>
+
+        <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
+          <span>
+            Reactor Fuel {hud.fuelLevel > 0 ? '(1.25X Active)' : '(Empty)'}
+          </span>
+          <span className="font-mono tabular-nums text-emerald-400">
+            {Math.round(hud.fuelLevel)}%
+          </span>
+        </div>
+        <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
+          <div
+            className={`h-full transition-[width] duration-200 ${
+              hud.fuelLevel < 30 ? 'bg-red-500' : 'bg-emerald-500'
+            }`}
+            style={{ width: `${Math.round(hud.fuelLevel)}%` }}
           />
         </div>
       </div>

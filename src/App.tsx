@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX, Pause, Play } from 'lucide-react';
 import { PinballEngine } from './game/physics';
-import { soundEngine } from './game/sound';
+import { soundManager } from './game/sound';
 import {
   clearHighScores,
   getRankForScore,
@@ -25,7 +25,7 @@ export default function App() {
   const [highlightedScoreId, setHighlightedScoreId] = useState<string | null>(null);
   const [hasSavedScore, setHasSavedScore] = useState(false);
   const [qualifies, setQualifies] = useState(false);
-  const [muted, setMuted] = useState(() => soundEngine.isMuted());
+  const [muted, setMuted] = useState(() => soundManager.isMuted());
   const [activeTab, setActiveTab] = useState<ActiveTab>('play');
 
   // Wire game over callback
@@ -64,6 +64,7 @@ export default function App() {
   }, []);
 
   const handleStartGame = useCallback(() => {
+    soundManager.unlock();
     setHasSavedScore(false);
     setQualifies(false);
     setHighlightedScoreId(null);
@@ -78,7 +79,7 @@ export default function App() {
   }, []);
 
   const handleToggleMute = useCallback(() => {
-    const nextMuted = soundEngine.toggleMute();
+    const nextMuted = soundManager.toggleMute();
     setMuted(nextMuted);
   }, []);
 
@@ -108,6 +109,7 @@ export default function App() {
   }, []);
 
   const handleFlipperDown = useCallback((side: 'left' | 'right') => {
+    soundManager.unlock();
     engineRef.current.setFlipperPressed(side, true);
   }, []);
 
@@ -116,6 +118,7 @@ export default function App() {
   }, []);
 
   const handlePlungerStart = useCallback(() => {
+    soundManager.unlock();
     engineRef.current.startPlunger();
   }, []);
 
@@ -141,6 +144,7 @@ export default function App() {
 
       if (e.code === 'ArrowLeft' || e.code === 'KeyZ' || e.code === 'KeyA' || e.code === 'ShiftLeft') {
         e.preventDefault();
+        soundManager.unlock();
         if (!e.repeat) engineRef.current.setFlipperPressed('left', true);
       } else if (
         e.code === 'ArrowRight' ||
@@ -149,12 +153,15 @@ export default function App() {
         e.code === 'ShiftRight'
       ) {
         e.preventDefault();
+        soundManager.unlock();
         if (!e.repeat) engineRef.current.setFlipperPressed('right', true);
       } else if (e.code === 'Space') {
         e.preventDefault();
+        soundManager.unlock();
         if (!e.repeat) engineRef.current.startPlunger();
       } else if (e.code === 'ArrowUp' || e.code === 'KeyX' || e.code === 'KeyN') {
         e.preventDefault();
+        soundManager.unlock();
         if (!e.repeat) engineRef.current.nudgeTable('up');
       } else if (e.code === 'KeyP' || e.code === 'Escape') {
         if (!e.repeat) handleTogglePause();
@@ -190,18 +197,18 @@ export default function App() {
     <div className="min-h-dvh bg-[#090D16] text-slate-100 flex flex-col">
       {/* 3-Zone Top Bar */}
       <header className="border-b border-slate-800/80 bg-[#0B101B]/95">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 sm:gap-8 px-3 sm:px-6">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('play')}
-            className="font-display text-xl font-bold tracking-wide text-slate-100 whitespace-nowrap shrink-0 text-left focus-visible:outline-2 focus-visible:outline-amber-400"
+            className="font-display text-lg sm:text-xl font-bold tracking-wide text-slate-100 whitespace-nowrap shrink-0 text-left focus-visible:outline-2 focus-visible:outline-amber-400"
           >
             Orbital Vanguard
           </button>
 
           {/* Zone 2: Concise Navigation Links */}
-          <nav className="flex items-center gap-5 sm:gap-7 text-sm font-medium">
+          <nav className="flex items-center gap-4 sm:gap-7 text-sm font-medium">
             <button
               type="button"
               onClick={() => setActiveTab('play')}
@@ -237,13 +244,32 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Primary Action */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Zone 3: Primary Actions & Sound Toggle */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <PWAInstallButton />
             <button
               type="button"
+              onClick={handleToggleMute}
+              aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+              aria-pressed={muted}
+              title={muted ? 'Unmute Sound (M)' : 'Mute Sound (M)'}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                muted
+                  ? 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+                  : 'border-slate-700 bg-[#141B29] text-slate-200 hover:border-amber-500/60 hover:text-amber-300'
+              }`}
+            >
+              {muted ? (
+                <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+              )}
+              <span className="hidden md:inline">{muted ? 'Muted' : 'Audio'}</span>
+            </button>
+            <button
+              type="button"
               onClick={handleStartGame}
-              className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0"
+              className="rounded-lg bg-amber-500 px-3 sm:px-4 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0"
             >
               New Game
             </button>
@@ -441,16 +467,16 @@ export default function App() {
                 </h3>
                 <ul className="space-y-2 text-xs leading-relaxed text-slate-300">
                   <li>
-                    <strong className="text-slate-100">O-R-B Rollover Lanes:</strong> Use flippers to shift lit lanes. Lighting all 3 increases your bonus multiplier up to 10X and upgrades pop bumpers.
+                    <strong className="text-slate-100">Skill Shot &amp; O-R-B Lanes:</strong> Select the pulsing gold lane with flippers before launch and hit it within 4.5s for +15,000. Lighting all 3 lanes raises your Bonus Multiplier up to 10X.
                   </li>
                   <li>
-                    <strong className="text-slate-100">3-Bank Drop Targets:</strong> Knock down all 3 red targets on the left bank using the upper-right flipper to relight the Left Outlane Kickback and score +10,000.
+                    <strong className="text-slate-100">Weapon Overdrive (LSR / PLS):</strong> Light both mid-table star rollovers to trigger 12 seconds of 2X Overdrive scoring across the entire playfield.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Shield Standup Bank:</strong> Hit all 3 blue targets on the right wall to activate the Center Drain Shield Post for 18 seconds.
+                    <strong className="text-slate-100">3-Bank Drop &amp; Shield Banks:</strong> Clear the left red drop targets to relight Kickback; hit all 3 right shield targets to raise the 18s Center Drain Post.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Hyperspace Wormhole:</strong> Enter the upper-left saucer for +5,000 and rapid mission advancement.
+                    <strong className="text-slate-100">Fuel Cells &amp; Combo Chains:</strong> Hit targets, orbits, and the upper-right Fuel Cell to keep Reactor Fuel charged for a 1.25X score boost, and chain shots within 5.5s for escalating Combo bonuses.
                   </li>
                 </ul>
               </div>
@@ -467,7 +493,7 @@ export default function App() {
                     <strong className="text-slate-100">Plunger:</strong> Hold Space (or Launch button) to compress the spring and release to fire.
                   </li>
                   <li>
-                    <strong className="text-slate-100">Table Nudge:</strong> Press X, N, or Up Arrow to bump the ball. Three rapid nudges trigger TILT and lock flippers for the ball.
+                    <strong className="text-slate-100">Table Nudge:</strong> Press X, N, or Up Arrow to bump the ball. Three rapid nudges trigger TILT and shut down table lighting for the ball.
                   </li>
                   <li>
                     <strong className="text-slate-100">Multiball &amp; Extra Ball:</strong> Odd-numbered missions unleash 3-ball Multiball; even-numbered missions award an Extra Ball.

@@ -1,4 +1,4 @@
-import { Bumper, Flipper, MissionState, Post, RolloverLane, Saucer, Spinner, Target, WallSegment } from './types';
+import { Bumper, Flipper, MissionState, Post, RolloverLane, Saucer, Spinner, StarRollover, Target, WallSegment } from './types';
 
 export const TABLE_WIDTH = 520;
 export const TABLE_HEIGHT = 860;
@@ -166,6 +166,13 @@ export function createTableWalls(): WallSegment[] {
     { x1: 468, y1: 555, x2: 452, y2: 582, thickness: 2.5, restitution: 0.55, color: '#475569' }
   );
 
+  // 12. Upper-Right Fuel Cell Target Backing Island
+  walls.push(
+    { x1: 374, y1: 208, x2: 400, y2: 244, thickness: 2.5, restitution: 0.5, color: '#475569' },
+    { x1: 400, y1: 244, x2: 404, y2: 210, thickness: 2.5, restitution: 0.5, color: '#475569' },
+    { x1: 404, y1: 210, x2: 374, y2: 208, thickness: 2.5, restitution: 0.5, color: '#475569' }
+  );
+
   return walls;
 }
 
@@ -291,7 +298,29 @@ export function createTargets(): Target[] {
     });
   }
 
-  return [...dropTargets, ...shieldTargets];
+  const fuelTarget: Target = {
+    id: 'fuel-0',
+    bank: 'fuelTop',
+    x1: 371,
+    y1: 212,
+    x2: 396,
+    y2: 246,
+    nx: -0.8,
+    ny: 0.6,
+    active: true,
+    lit: false,
+    hitFlash: 0,
+    points: 2500,
+  };
+
+  return [...dropTargets, ...shieldTargets, fuelTarget];
+}
+
+export function createStarRollovers(): StarRollover[] {
+  return [
+    { id: 'star-laser', label: 'LSR', x: 154, y: 416, radius: 13, lit: false, cooldown: 0, hitFlash: 0 },
+    { id: 'star-plasma', label: 'PLS', x: 334, y: 416, radius: 13, lit: false, cooldown: 0, hitFlash: 0 },
+  ];
 }
 
 export function createRolloverLanes(): RolloverLane[] {
