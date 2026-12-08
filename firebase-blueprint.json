@@ -1,0 +1,72 @@
+{
+  "entities": {
+    "HighScore": {
+      "title": "HighScore",
+      "description": "A verified arcade leaderboard entry submitted by an anonymously authenticated player.",
+      "type": "object",
+      "properties": {
+        "initials": {
+          "type": "string",
+          "description": "Three-character uppercase alphanumeric pilot initials.",
+          "minLength": 1,
+          "maxLength": 3,
+          "pattern": "^[A-Z0-9]{1,3}$"
+        },
+        "score": {
+          "type": "integer",
+          "description": "Final pinball game score within validated bounds."
+        },
+        "rank": {
+          "type": "string",
+          "description": "Fleet rank earned for the score and missions completed.",
+          "enum": [
+            "Cadet",
+            "Ensign",
+            "Lieutenant",
+            "Captain",
+            "Commander",
+            "Admiral",
+            "Fleet Marshal"
+          ],
+          "maxLength": 20
+        },
+        "missionsCompleted": {
+          "type": "integer",
+          "description": "Number of fleet missions completed in the run."
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Firebase Authentication UID of the submitting session.",
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "description": "Formatted display date for the leaderboard table.",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp enforced via request.time."
+        }
+      },
+      "required": [
+        "initials",
+        "score",
+        "rank",
+        "missionsCompleted",
+        "authorId",
+        "date",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/highscores/{scoreId}": {
+      "schema": {
+        "$ref": "#/entities/HighScore"
+      },
+      "description": "Global arcade Top 10 leaderboard scores."
+    }
+  }
+}

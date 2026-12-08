@@ -3,13 +3,14 @@ import { PinballEngine } from '../game/physics';
 import { renderPinballTable } from '../game/renderer';
 import { TABLE_HEIGHT, TABLE_WIDTH } from '../game/tableLayout';
 import { TableHUDState } from '../game/types';
-import { getLastInitials } from '../game/storage';
+import { getLastInitials, INITIALS_MAX_LENGTH } from '../game/storage';
 
 interface PinballCanvasProps {
   engineRef: React.MutableRefObject<PinballEngine>;
   hud: TableHUDState;
   qualifiesForHighScore: boolean;
   hasSavedScore: boolean;
+  saveConfirmationText?: string | null;
   onStartGame: () => void;
   onResumeGame: () => void;
   onSaveScore: (initials: string) => void;
@@ -24,6 +25,7 @@ export const PinballCanvas: React.FC<PinballCanvasProps> = ({
   hud,
   qualifiesForHighScore,
   hasSavedScore,
+  saveConfirmationText,
   onStartGame,
   onResumeGame,
   onSaveScore,
@@ -228,10 +230,15 @@ export const PinballCanvas: React.FC<PinballCanvasProps> = ({
                 <input
                   id="pilot-initials"
                   type="text"
-                  maxLength={3}
+                  maxLength={INITIALS_MAX_LENGTH}
                   value={initials}
                   onChange={(e) =>
-                    setInitials(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                    setInitials(
+                      e.target.value
+                        .toUpperCase()
+                        .replace(/[^A-Z0-9]/g, '')
+                        .slice(0, INITIALS_MAX_LENGTH)
+                    )
                   }
                   className="w-24 rounded-lg border border-slate-700 bg-[#080C14] px-3 py-2 text-center font-mono text-lg font-bold tracking-widest text-amber-400 uppercase focus:border-amber-500 focus:outline-none"
                   autoFocus
@@ -247,8 +254,8 @@ export const PinballCanvas: React.FC<PinballCanvasProps> = ({
           )}
 
           {hasSavedScore && (
-            <p className="mt-4 text-xs font-semibold text-emerald-400">
-              Score recorded in the Hall of Fame.
+            <p className="mt-4 max-w-xs text-xs font-semibold text-emerald-400">
+              {saveConfirmationText || 'Score recorded in the Hall of Fame.'}
             </p>
           )}
 

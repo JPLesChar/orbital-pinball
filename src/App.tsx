@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX, Pause, Play } from 'lucide-react';
+import { subscribeAnonymousAuth } from './firebase';
 import { PinballEngine } from './game/physics';
 import { soundManager } from './game/sound';
 import {
   clearHighScores,
+  fetchGlobalHighScores,
   getRankForScore,
   loadHighScores,
   qualifiesForLeaderboard,
   saveHighScore,
+  submitGlobalHighScore,
+  subscribeGlobalHighScores,
 } from './game/storage';
 import { HighScoreEntry, TableHUDState } from './game/types';
 import { PinballCanvas } from './components/PinballCanvas';
@@ -22,21 +26,55 @@ export default function App() {
   const engineRef = useRef<PinballEngine>(new PinballEngine());
   const [hud, setHud] = useState<TableHUDState>(() => engineRef.current.getHUDState());
   const [highScores, setHighScores] = useState<HighScoreEntry[]>(() => loadHighScores());
+  const highScoresRef = useRef<HighScoreEntry[]>(highScores);
+  const [authReady, setAuthReady] = useState(false);
+  const [authUid, setAuthUid] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
   const [highlightedScoreId, setHighlightedScoreId] = useState<string | null>(null);
   const [hasSavedScore, setHasSavedScore] = useState(false);
+  const [lastSaveSynced, setLastSaveSynced] = useState(false);
   const [qualifies, setQualifies] = useState(false);
   const [muted, setMuted] = useState(() => soundManager.isMuted());
   const [activeTab, setActiveTab] = useState<ActiveTab>('play');
 
-  // Wire game over callback
+  useEffect(() => {
+    highScoresRef.current = highScores;
+  }, [highScores]);
+
+  // Initialize invisible Firebase Anonymous Auth session
+  useEffect(() => {
+    const unsubscribe = subscribeAnonymousAuth(({ user, errorCode }) => {
+      setAuthUid(user?.uid ?? null);
+      setAuthErrorCode(errorCode);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Subscribe to global Top 10 leaderboard only after Anonymous Auth is ready & authenticated
+  useEffect(() => {
+    if (!authReady || !authUid) return;
+    const unsubscribe = subscribeGlobalHighScores(
+      authUid,
+      (globalScores) => {
+        setHighScores(globalScores);
+      },
+      () => {
+        // Keep local fallback scores visible if offline or rules deny
+      }
+    );
+    return unsubscribe;
+  }, [authReady, authUid]);
+
+  // Wire game over callback against the current active leaderboard (global or local fallback)
   useEffect(() => {
     engineRef.current.setOnGameOver((finalScore) => {
-      const currentScores = loadHighScores();
+      const currentScores = authUid ? highScoresRef.current : loadHighScores();
       setHighScores(currentScores);
       setQualifies(qualifiesForLeaderboard(finalScore, currentScores));
       setHasSavedScore(false);
     });
-  }, []);
+  }, [authUid]);
 
   // Fixed-rate simulation & HUD sync loop
   useEffect(() => {
@@ -66,6 +104,7 @@ export default function App() {
   const handleStartGame = useCallback(() => {
     soundManager.unlock();
     setHasSavedScore(false);
+    setLastSaveSynced(false);
     setQualifies(false);
     setHighlightedScoreId(null);
     setActiveTab('play');
@@ -84,23 +123,57 @@ export default function App() {
   }, []);
 
   const handleSaveScore = useCallback(
-    (initials: string) => {
+    async (initials: string) => {
       if (hasSavedScore) return;
       const finalScore = engineRef.current.score;
       const missionsCompleted = engineRef.current.mission.completedCount;
       const rank = getRankForScore(finalScore, missionsCompleted);
+
+      // Save locally first for offline resilience & last-used initials persistence
       const { scores, savedEntry } = saveHighScore({
         initials,
         score: finalScore,
         rank,
         missionsCompleted,
       });
+      setHasSavedScore(true);
+      setLastSaveSynced(false);
+
+      if (authUid) {
+        try {
+          const remoteId = await submitGlobalHighScore(authUid, {
+            initials,
+            score: finalScore,
+            rank,
+            missionsCompleted,
+          });
+          setLastSaveSynced(true);
+          setHighlightedScoreId(remoteId);
+          return;
+        } catch {
+          // Fallback to local score display if offline or request rejected
+          setLastSaveSynced(false);
+        }
+      }
+
       setHighScores(scores);
       setHighlightedScoreId(savedEntry.id);
-      setHasSavedScore(true);
     },
-    [hasSavedScore]
+    [authUid, hasSavedScore]
   );
+
+  const handleRefreshScores = useCallback(async () => {
+    if (!authUid) {
+      setHighScores(loadHighScores());
+      return;
+    }
+    try {
+      const latest = await fetchGlobalHighScores(authUid);
+      setHighScores(latest);
+    } catch {
+      // Retain currently displayed scores if offline
+    }
+  }, [authUid]);
 
   const handleResetScores = useCallback(() => {
     const reset = clearHighScores();
@@ -192,6 +265,24 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [handleToggleMute, handleTogglePause]);
+
+  const isAnonymousAuthBlocked =
+    authErrorCode === 'auth/operation-not-allowed' ||
+    authErrorCode === 'auth/admin-restricted-operation';
+
+  const compactSyncNotice = authUid
+    ? null
+    : isAnonymousAuthBlocked
+      ? 'Local save only — enable Anonymous Sign-In in Firebase Console for global sync.'
+      : authReady
+        ? 'Local arcade mode on this device.'
+        : null;
+
+  const saveConfirmationText = lastSaveSynced
+    ? 'Score synced to the Global Hall of Fame.'
+    : isAnonymousAuthBlocked
+      ? 'Saved locally on this device (enable Anonymous Sign-In in Firebase Console for global sync).'
+      : 'Score saved locally on this device.';
 
   return (
     <div className="min-h-dvh bg-[#090D16] text-slate-100 flex flex-col">
@@ -327,6 +418,7 @@ export default function App() {
                 hud={hud}
                 qualifiesForHighScore={qualifies}
                 hasSavedScore={hasSavedScore}
+                saveConfirmationText={saveConfirmationText}
                 onStartGame={handleStartGame}
                 onResumeGame={handleTogglePause}
                 onSaveScore={handleSaveScore}
@@ -411,7 +503,11 @@ export default function App() {
                 hud={hud}
                 highScores={highScores}
                 highlightedScoreId={highlightedScoreId}
+                isGlobalSync={Boolean(authUid)}
+                syncNotice={compactSyncNotice}
+                onViewAllScores={() => setActiveTab('scores')}
                 onResetScores={handleResetScores}
+                onRefreshScores={handleRefreshScores}
                 onFlipperDown={handleFlipperDown}
                 onFlipperUp={handleFlipperUp}
                 onPlungerStart={handlePlungerStart}
@@ -425,14 +521,19 @@ export default function App() {
 
         {activeTab === 'scores' && (
           <div className="mx-auto w-full max-w-2xl rounded-xl border border-slate-800 bg-[#111827] p-6 shadow-xl">
-            <div className="mb-4 flex items-center justify-between">
+            <div className="mb-4 flex items-center justify-between gap-4">
               <p className="text-xs text-slate-400">
-                Scores are saved locally on this device for offline arcade play.
+                {authUid
+                  ? 'Global Top 10 leaderboard synced across all players and devices.'
+                  : authErrorCode === 'auth/operation-not-allowed' ||
+                      authErrorCode === 'auth/admin-restricted-operation'
+                    ? 'Global sync pending Anonymous Sign-In setup in Firebase Console — saving locally for now.'
+                    : 'Offline arcade mode — scores saved locally on this device.'}
               </p>
               <button
                 type="button"
                 onClick={() => setActiveTab('play')}
-                className="text-xs font-semibold text-amber-400 hover:text-amber-300"
+                className="text-xs font-semibold text-amber-400 hover:text-amber-300 shrink-0"
               >
                 Back to Playfield
               </button>
@@ -440,7 +541,9 @@ export default function App() {
             <HighScoreTable
               scores={highScores}
               highlightedId={highlightedScoreId}
+              isGlobalSync={Boolean(authUid)}
               onResetScores={handleResetScores}
+              onRefreshScores={handleRefreshScores}
             />
           </div>
         )}

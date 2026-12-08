@@ -160,10 +160,12 @@ export function createTableWalls(): WallSegment[] {
     { x1: 400, y1: 666, x2: 344, y2: 694, thickness: 2.5, restitution: 0.5, color: '#475569' }
   );
 
-  // 11. Subtle mid-left guide rail deflector above outlane
+  // 11. Small outer-wall rubber nubs above side outlanes (leaves 40px entrance so balls sometimes split into outlanes)
   walls.push(
-    { x1: 20, y1: 555, x2: 36, y2: 582, thickness: 2.5, restitution: 0.55, color: '#475569' },
-    { x1: 468, y1: 555, x2: 452, y2: 582, thickness: 2.5, restitution: 0.55, color: '#475569' }
+    { x1: 20, y1: 540, x2: 25, y2: 556, thickness: 2.5, restitution: 0.65, color: '#475569' },
+    { x1: 25, y1: 556, x2: 20, y2: 568, thickness: 2.5, restitution: 0.65, color: '#475569' },
+    { x1: 468, y1: 540, x2: 463, y2: 556, thickness: 2.5, restitution: 0.65, color: '#475569' },
+    { x1: 463, y1: 556, x2: 468, y2: 568, thickness: 2.5, restitution: 0.65, color: '#475569' }
   );
 
   // 12. Upper-Right Fuel Cell Target Backing Island

@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { RefreshCw, RotateCcw } from 'lucide-react';
 import { HighScoreEntry } from '../game/types';
 
 interface HighScoreTableProps {
   scores: HighScoreEntry[];
   highlightedId?: string | null;
   onResetScores: () => void;
+  onRefreshScores?: () => void;
+  onViewAll?: () => void;
+  syncNotice?: string | null;
+  isGlobalSync?: boolean;
   compact?: boolean;
 }
 
@@ -13,11 +17,16 @@ export const HighScoreTable: React.FC<HighScoreTableProps> = ({
   scores,
   highlightedId,
   onResetScores,
+  onRefreshScores,
+  onViewAll,
+  syncNotice,
+  isGlobalSync = false,
   compact = false,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
 
   const visibleScores = compact ? scores.slice(0, 6) : scores;
+  const hasMoreScores = compact && scores.length > 6;
 
   return (
     <div className="flex flex-col">
@@ -26,7 +35,18 @@ export const HighScoreTable: React.FC<HighScoreTableProps> = ({
           High Score Hall of Fame
         </h2>
 
-        {!confirmReset ? (
+        {isGlobalSync ? (
+          onRefreshScores ? (
+            <button
+              type="button"
+              onClick={onRefreshScores}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-slate-200 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+              Refresh
+            </button>
+          ) : null
+        ) : !confirmReset ? (
           <button
             type="button"
             onClick={() => setConfirmReset(true)}
@@ -102,6 +122,21 @@ export const HighScoreTable: React.FC<HighScoreTableProps> = ({
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {(hasMoreScores || syncNotice) && (
+        <div className="mt-2.5 flex items-center justify-between gap-3 text-[11px] text-slate-400">
+          <span>{syncNotice ?? ''}</span>
+          {hasMoreScores && onViewAll && (
+            <button
+              type="button"
+              onClick={onViewAll}
+              className="font-semibold text-amber-400 hover:text-amber-300 whitespace-nowrap shrink-0"
+            >
+              View Top {scores.length}
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -1,8 +1,36 @@
+import {
+  collection,
+  doc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import { HighScoreEntry, RankTitle } from './types';
 
 const STORAGE_KEY = 'orbital_vanguard_highscores_v1';
 const LAST_INITIALS_KEY = 'orbital_vanguard_last_initials';
 const MAX_SCORES = 10;
+
+// Synchronized verbatim with firebase-blueprint.json & firestore.rules
+export const INITIALS_MAX_LENGTH = 3;
+export const INITIALS_PATTERN = /^[A-Z0-9]{1,3}$/;
+export const MAX_VALID_SCORE = 50000000;
+export const MAX_VALID_MISSIONS = 200;
+export const VALID_RANKS: RankTitle[] = [
+  'Cadet',
+  'Ensign',
+  'Lieutenant',
+  'Captain',
+  'Commander',
+  'Admiral',
+  'Fleet Marshal',
+];
 
 const HOUSE_BENCHMARKS: HighScoreEntry[] = [
   {
@@ -34,6 +62,11 @@ const HOUSE_BENCHMARKS: HighScoreEntry[] = [
   },
 ];
 
+export function sanitizeInitials(raw: string): string {
+  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, INITIALS_MAX_LENGTH);
+  return INITIALS_PATTERN.test(cleaned) ? cleaned : 'ACE';
+}
+
 export function getRankForScore(score: number, missionsCompleted: number): RankTitle {
   if (score >= 750000 || missionsCompleted >= 6) return 'Fleet Marshal';
   if (score >= 450000 || missionsCompleted >= 4) return 'Admiral';
@@ -42,6 +75,12 @@ export function getRankForScore(score: number, missionsCompleted: number): RankT
   if (score >= 55000 || missionsCompleted >= 1) return 'Lieutenant';
   if (score >= 20000) return 'Ensign';
   return 'Cadet';
+}
+
+export function mergeWithBenchmarks(entries: HighScoreEntry[]): HighScoreEntry[] {
+  return [...entries, ...HOUSE_BENCHMARKS]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, MAX_SCORES);
 }
 
 export function loadHighScores(): HighScoreEntry[] {
@@ -79,7 +118,7 @@ export function saveHighScore(entry: Omit<HighScoreEntry, 'id' | 'date'>): {
   });
   const savedEntry: HighScoreEntry = {
     ...entry,
-    initials: entry.initials.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'ACE',
+    initials: sanitizeInitials(entry.initials),
     id: `score-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     date: formattedDate,
     isHouseDefault: false,
@@ -97,6 +136,117 @@ export function saveHighScore(entry: Omit<HighScoreEntry, 'id' | 'date'>): {
   }
 
   return { scores: updated, savedEntry };
+}
+
+export function subscribeGlobalHighScores(
+  uid: string,
+  onUpdate: (scores: HighScoreEntry[]) => void,
+  onPermissionOrSyncError?: (error: unknown) => void
+): () => void {
+  if (!uid) return () => {};
+  const path = 'highscores';
+  const q = query(
+    collection(db, path),
+    where('score', '>=', 1),
+    orderBy('score', 'desc'),
+    limit(MAX_SCORES)
+  );
+
+  const unsubscribe = onSnapshot(
+    q,
+    (snapshot) => {
+      const remoteEntries: HighScoreEntry[] = snapshot.docs.map((snap) => {
+        const d = snap.data();
+        return {
+          id: snap.id,
+          initials: sanitizeInitials(String(d.initials ?? 'ACE')),
+          score: Number(d.score ?? 0),
+          rank: VALID_RANKS.includes(d.rank as RankTitle) ? (d.rank as RankTitle) : 'Cadet',
+          missionsCompleted: Number(d.missionsCompleted ?? 0),
+          date: String(d.date ?? ''),
+          isHouseDefault: false,
+        };
+      });
+      onUpdate(mergeWithBenchmarks(remoteEntries));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onPermissionOrSyncError) {
+          onPermissionOrSyncError(wrapped);
+        }
+      }
+    }
+  );
+
+  return unsubscribe;
+}
+
+export async function fetchGlobalHighScores(uid: string): Promise<HighScoreEntry[]> {
+  if (!uid) return loadHighScores();
+  const path = 'highscores';
+  const q = query(
+    collection(db, path),
+    where('score', '>=', 1),
+    orderBy('score', 'desc'),
+    limit(MAX_SCORES)
+  );
+  try {
+    const snapshot = await getDocs(q);
+    const remoteEntries: HighScoreEntry[] = snapshot.docs.map((snap) => {
+      const d = snap.data();
+      return {
+        id: snap.id,
+        initials: sanitizeInitials(String(d.initials ?? 'ACE')),
+        score: Number(d.score ?? 0),
+        rank: VALID_RANKS.includes(d.rank as RankTitle) ? (d.rank as RankTitle) : 'Cadet',
+        missionsCompleted: Number(d.missionsCompleted ?? 0),
+        date: String(d.date ?? ''),
+        isHouseDefault: false,
+      };
+    });
+    return mergeWithBenchmarks(remoteEntries);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function submitGlobalHighScore(
+  uid: string,
+  entry: Omit<HighScoreEntry, 'id' | 'date'>
+): Promise<string> {
+  const scoreId = `score_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const path = `highscores/${scoreId}`;
+
+  const safeInitials = sanitizeInitials(entry.initials);
+  const safeScore = Math.min(MAX_VALID_SCORE, Math.max(1, Math.round(entry.score)));
+  const safeMissions = Math.min(MAX_VALID_MISSIONS, Math.max(0, Math.round(entry.missionsCompleted)));
+  const safeRank: RankTitle = VALID_RANKS.includes(entry.rank)
+    ? entry.rank
+    : getRankForScore(safeScore, safeMissions);
+  const safeDate = new Date()
+    .toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    })
+    .slice(0, 32);
+
+  try {
+    await setDoc(doc(db, 'highscores', scoreId), {
+      initials: safeInitials,
+      score: safeScore,
+      rank: safeRank,
+      missionsCompleted: safeMissions,
+      authorId: uid,
+      date: safeDate,
+      createdAt: serverTimestamp(),
+    });
+    return scoreId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
 }
 
 export function clearHighScores(): HighScoreEntry[] {

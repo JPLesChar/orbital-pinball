@@ -7,7 +7,11 @@ interface ScoreboardPanelProps {
   hud: TableHUDState;
   highScores: HighScoreEntry[];
   highlightedScoreId: string | null;
+  isGlobalSync: boolean;
+  syncNotice?: string | null;
+  onViewAllScores?: () => void;
   onResetScores: () => void;
+  onRefreshScores: () => void;
   onFlipperDown: (side: 'left' | 'right') => void;
   onFlipperUp: (side: 'left' | 'right') => void;
   onPlungerStart: () => void;
@@ -20,7 +24,11 @@ export const ScoreboardPanel: React.FC<ScoreboardPanelProps> = ({
   hud,
   highScores,
   highlightedScoreId,
+  isGlobalSync,
+  syncNotice,
+  onViewAllScores,
   onResetScores,
+  onRefreshScores,
   onFlipperDown,
   onFlipperUp,
   onPlungerStart,
@@ -238,7 +246,11 @@ export const ScoreboardPanel: React.FC<ScoreboardPanelProps> = ({
       <HighScoreTable
         scores={highScores}
         highlightedId={highlightedScoreId}
+        isGlobalSync={isGlobalSync}
+        syncNotice={syncNotice}
+        onViewAll={onViewAllScores}
         onResetScores={onResetScores}
+        onRefreshScores={onRefreshScores}
         compact
       />
     </aside>
